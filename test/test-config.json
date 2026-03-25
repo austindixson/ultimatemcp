@@ -1,0 +1,17 @@
+{
+  "backends": {
+    "git": {
+      "enabled": true,
+      "type": "builtin"
+    },
+    "filesystem": {
+      "enabled": true,
+      "type": "builtin",
+      "allowedPaths": ["/tmp", "/Users/ghost/Desktop/ultimatemcp"]
+    }
+  },
+  "cache": {
+    "enabled": true,
+    "ttl": 60
+  }
+}

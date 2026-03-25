@@ -1,0 +1,40 @@
+{
+  "$schema": "./config.schema.json",
+  "backends": {
+    "web_search": {
+      "enabled": true,
+      "type": "stdio",
+      "executable": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-web-search"]
+    },
+    "filesystem": {
+      "enabled": true,
+      "type": "stdio",
+      "executable": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-filesystem", "/Users/ghost"]
+    },
+    "git": {
+      "enabled": true,
+      "type": "builtin"
+    },
+    "github": {
+      "enabled": false,
+      "type": "stdio",
+      "executable": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-github"],
+      "env": {
+        "GITHUB_TOKEN": "your_github_token_here"
+      }
+    },
+    "context7": {
+      "enabled": false,
+      "type": "stdio",
+      "executable": "dietmcp",
+      "args": ["exec", "context7", "discover"]
+    }
+  },
+  "cache": {
+    "enabled": true,
+    "ttl": 300
+  }
+}
