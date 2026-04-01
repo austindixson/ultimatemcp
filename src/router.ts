@@ -62,34 +62,156 @@ export class MCPRouter {
     console.error(`[ultimatemcp] Initializing router with config:`);
     console.error(JSON.stringify(this.config, null, 2));
 
-    // Initialize enabled backends
-    const initPromises: Promise<void>[] = [];
-
+    // Create adapter instances (don't initialize yet for lazy loading)
     for (const [name, backendConfig] of Object.entries(this.config.backends)) {
       if (!backendConfig.enabled) continue;
 
-      console.error(`[ultimatemcp] Initializing backend: ${name}`);
+      console.error(`[ultimatemcp] Creating backend adapter: ${name}`);
 
       try {
         const adapter = createAdapter(name, backendConfig);
         this.adapters.set(name, adapter);
-        initPromises.push(adapter.initialize());
       } catch (error) {
         console.error(`[ultimatemcp] Failed to create adapter for ${name}:`, error);
       }
     }
 
-    // Wait for all backends to initialize
-    await Promise.allSettled(initPromises);
+    // Initialize built-in adapters immediately (fast, no external process)
+    const builtinInitPromises: Promise<void>[] = [];
+    for (const [name, adapter] of this.adapters.entries()) {
+      const config = this.config.backends[name];
+      if (config?.type === 'builtin') {
+        console.error(`[ultimatemcp] Initializing builtin backend: ${name}`);
+        builtinInitPromises.push(adapter.initialize().catch((err) => {
+          console.error(`[ultimatemcp] Builtin ${name} init failed:`, err);
+        }));
+      }
+    }
+    await Promise.allSettled(builtinInitPromises);
 
-    // Discover tools from all backends
-    await this.discoverAllTools();
+    // Register placeholder tools for stdio backends (will be initialized on first use)
+    await this.registerPlaceholders();
+
+    // Discover tools from builtin adapters (stdio tools will be discovered lazily)
+    await this.discoverBuiltinTools();
 
     // Start health monitoring
     this.startHealthMonitoring();
 
-    console.error(`[ultimatemcp] Router initialized with ${this.adapters.size} backends`);
-    console.error(`[ultimatemcp] Discovered ${this.toolRegistry.size} tools`);
+    console.error(`[ultimatemcp] Router initialized with ${this.adapters.size} backends (lazy mode)`);
+    console.error(`[ultimatemcp] Discovered ${this.toolRegistry.size} builtin tools`);
+  }
+
+  /**
+   * Register placeholder tools for stdio backends (lazy loading)
+   */
+  private async registerPlaceholders(): Promise<void> {
+    for (const [name, adapter] of this.adapters.entries()) {
+      const config = this.config.backends[name];
+      if (config?.type !== 'stdio') continue; // Only stdio backends
+
+      // Create placeholder tools that will trigger lazy initialization
+      const commonTools = ['read_text_file', 'write_file', 'list_directory', 'create_directory', 'get_file_info'];
+      for (const toolName of commonTools) {
+        const namespacedName = `${name}_${toolName}`;
+        this.toolRegistry.set(namespacedName, {
+          name: namespacedName,
+          backend: name,
+          tool: {
+            name: namespacedName,
+            description: `[${name}] ${toolName} (lazy load)`,
+            inputSchema: { type: 'object', properties: {} },
+          },
+          enabled: true,
+          initialized: false,
+        });
+      }
+      console.error(`[ultimatemcp] Registered placeholders for stdio backend: ${name}`);
+    }
+  }
+
+  /**
+   * Discover tools from builtin adapters only
+   */
+  private async discoverBuiltinTools(): Promise<void> {
+    for (const [name, adapter] of this.adapters.entries()) {
+      const config = this.config.backends[name];
+      if (config?.type !== 'builtin') continue; // Skip stdio adapters
+
+      try {
+        const tools = await adapter.discoverTools();
+        for (const tool of tools) {
+          const namespacedName = `${name}_${tool.name}`;
+          this.toolRegistry.set(namespacedName, {
+            name: namespacedName,
+            backend: name,
+            tool: {
+              ...tool,
+              name: namespacedName,
+            },
+            enabled: true,
+            initialized: true,
+          });
+        }
+        console.error(`[ultimatemcp] Discovered ${tools.length} tools from builtin ${name}`);
+      } catch (error) {
+        console.error(`[ultimatemcp] Failed to discover tools from builtin ${name}:`, error);
+      }
+    }
+  }
+
+  /**
+   * Lazily initialize a stdio backend on first use
+   */
+  private async ensureBackendInitialized(backendName: string): Promise<void> {
+    // Check if any tool from this backend is uninitialized
+    const uninitializedEntry = Array.from(this.toolRegistry.values()).find(
+      (e) => e.backend === backendName && !e.initialized
+    );
+
+    if (!uninitializedEntry) return; // Already initialized
+
+    console.error(`[ultimatemcp] Lazy initializing backend: ${backendName}`);
+    const adapter = this.adapters.get(backendName);
+    if (!adapter) {
+      console.error(`[ultimatemcp] Adapter not found: ${backendName}`);
+      return;
+    }
+
+    try {
+      await adapter.initialize();
+      const tools = await adapter.discoverTools();
+
+      // Clear old placeholder entries for this backend
+      for (const [key, entry] of this.toolRegistry.entries()) {
+        if (entry.backend === backendName && !entry.initialized) {
+          this.toolRegistry.delete(key);
+        }
+      }
+
+      // Add real tool entries
+      for (const tool of tools) {
+        const namespacedName = `${backendName}_${tool.name}`;
+        this.toolRegistry.set(namespacedName, {
+          name: namespacedName,
+          backend: backendName,
+          tool: { ...tool, name: namespacedName },
+          enabled: true,
+          initialized: true,
+        });
+      }
+
+      console.error(`[ultimatemcp] Backend ${backendName} lazy initialized with ${tools.length} tools`);
+    } catch (error) {
+      console.error(`[ultimatemcp] Failed to lazy initialize ${backendName}:`, error);
+      // Mark all placeholder tools as disabled
+      for (const [key, entry] of this.toolRegistry.entries()) {
+        if (entry.backend === backendName) {
+          entry.enabled = false;
+        }
+      }
+      throw error;
+    }
   }
 
   /**
@@ -142,7 +264,10 @@ export class MCPRouter {
           this.toolRegistry.set(namespacedName, {
             name: namespacedName,
             backend: name,
-            tool,
+            tool: {
+              ...tool,
+              name: namespacedName, // Update tool name to match namespaced version
+            },
             enabled: true,
           });
         }
@@ -190,6 +315,12 @@ export class MCPRouter {
             ],
           };
         }
+      }
+
+      // Lazy initialize backend if needed
+      const registryEntry = this.toolRegistry.get(name);
+      if (registryEntry && !registryEntry.initialized) {
+        await this.ensureBackendInitialized(registryEntry.backend);
       }
 
       // Route to appropriate backend

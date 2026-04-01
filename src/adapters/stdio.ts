@@ -34,27 +34,75 @@ export class StdioAdapter implements IBackendAdapter {
       stdio: ['pipe', 'pipe', 'inherit'],
     });
 
+    // Track process exit for fast-fail
+    const processExit = new Promise<never>((_, reject) => {
+      this.process!.once('exit', (code) => {
+        reject(new Error(`${this.name} process exited with code ${code}`));
+      });
+    });
+
     this.process.on('error', (error) => {
       console.error(`${this.name} process error:`, error);
     });
 
-    // Initialize the MCP connection
-    await this.sendRequest({
-      jsonrpc: '2.0',
-      id: 1,
-      method: 'initialize',
-      params: {
-        protocolVersion: '2024-11-05',
-        capabilities: {},
-        clientInfo: {
-          name: 'ultimatemcp',
-          version: '1.0.0',
-        },
-      },
-    });
+    // Race between initialize and process exit
+    try {
+      await Promise.race([
+        processExit,
+        this.initializeWithTimeout(2000), // 2s timeout for init
+      ]);
+    } catch (error) {
+      // Clean up failed process
+      if (this.process && !this.process.killed) {
+        this.process.kill();
+      }
+      throw error;
+    }
 
     // Discover available tools
-    await this.discoverTools();
+    await Promise.race([
+      processExit,
+      this.discoverToolsWithTimeout(1000), // 1s for tool discovery
+    ]);
+  }
+
+  private async initializeWithTimeout(timeoutMs: number): Promise<void> {
+    await this.sendRequest(
+      {
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'initialize',
+        params: {
+          protocolVersion: '2024-11-05',
+          capabilities: {},
+          clientInfo: {
+            name: 'ultimatemcp',
+            version: '1.0.0',
+          },
+        },
+      },
+      timeoutMs,
+    );
+  }
+
+  private async discoverToolsWithTimeout(timeoutMs: number): Promise<Tool[]> {
+    return await this.sendRequest(
+      {
+        jsonrpc: '2.0',
+        id: 2,
+        method: 'tools/list',
+      },
+      timeoutMs,
+    ).then((response) => {
+      if (response?.result && Array.isArray(response.result.tools)) {
+        for (const tool of response.result.tools) {
+          const namespacedName = `${this.name}_${tool.name}`;
+          this.tools.set(namespacedName, tool);
+        }
+        return response.result.tools;
+      }
+      return [];
+    });
   }
 
   async discoverTools(): Promise<Tool[]> {
@@ -82,15 +130,23 @@ export class StdioAdapter implements IBackendAdapter {
     // Remove namespace prefix for the backend
     const baseToolName = toolName.replace(`${this.name}_`, '');
 
-    const response = await this.sendRequest({
-      jsonrpc: '2.0',
-      id: Date.now(),
-      method: 'tools/call',
-      params: {
-        name: baseToolName,
-        arguments: args,
+    // Check if process is still alive
+    if (!this.process || this.process.killed) {
+      throw new Error(`${this.name} backend is not running`);
+    }
+
+    const response = await this.sendRequest(
+      {
+        jsonrpc: '2.0',
+        id: Date.now(),
+        method: 'tools/call',
+        params: {
+          name: baseToolName,
+          arguments: args,
+        },
       },
-    });
+      10000, // 10s timeout for tool calls (reasonable for slow operations)
+    );
 
     const latency = Date.now() - startTime;
 
@@ -148,7 +204,7 @@ export class StdioAdapter implements IBackendAdapter {
     this.tools.clear();
   }
 
-  private sendRequest(request: any): Promise<any> {
+  private sendRequest(request: any, timeoutMs: number = 5000): Promise<any> {
     return new Promise((resolve, reject) => {
       if (!this.process || !this.process.stdin || !this.process.stdout) {
         reject(new Error('Process not initialized'));
@@ -160,14 +216,38 @@ export class StdioAdapter implements IBackendAdapter {
       const stdin = proc.stdin;
       const stdout = proc.stdout;
 
-      // Set up response handler
-      const responseDataChunks: Buffer[] = [];
+      // Set up response handler with readline for proper JSON-RPC handling
+      let responseText = '';
       const stdoutHandler = (chunk: Buffer) => {
-        responseDataChunks.push(chunk);
+        responseText += chunk.toString();
+
+        // Try to parse complete JSON objects
+        const lines = responseText.split('\n');
+        for (const line of lines) {
+          if (line.trim()) {
+            try {
+              const response = JSON.parse(line);
+              if (response.id === requestId) {
+                // Found our response
+                if (stdout) {
+                  stdout.off('data', stdoutHandler);
+                }
+                if (response.error) {
+                  reject(new Error(response.error.message));
+                } else {
+                  resolve(response);
+                }
+                return;
+              }
+            } catch {
+              // Incomplete JSON, continue accumulating
+            }
+          }
+        }
       };
 
       if (stdout) {
-        stdout.once('data', stdoutHandler);
+        stdout.on('data', stdoutHandler);
       }
 
       // Send request
@@ -175,39 +255,13 @@ export class StdioAdapter implements IBackendAdapter {
         stdin.write(JSON.stringify(request) + '\n');
       }
 
-      // Wait for response (simple polling for now)
-      const checkResponse = setInterval(() => {
-        if (responseDataChunks.length > 0) {
-          clearInterval(checkResponse);
-          if (stdout) {
-            stdout.off('data', stdoutHandler);
-          }
-
-          try {
-            const responseText = Buffer.concat(responseDataChunks).toString();
-            const response = JSON.parse(responseText);
-
-            if (response.id === requestId) {
-              if (response.error) {
-                reject(new Error(response.error.message));
-              } else {
-                resolve(response);
-              }
-            }
-          } catch (error) {
-            reject(error);
-          }
-        }
-      }, 100);
-
-      // Timeout after 5 seconds
+      // Timeout
       setTimeout(() => {
-        clearInterval(checkResponse);
         if (stdout) {
           stdout.off('data', stdoutHandler);
         }
         reject(new Error('Request timeout'));
-      }, 5000);
+      }, timeoutMs);
     });
   }
 

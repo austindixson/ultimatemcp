@@ -1,0 +1,19 @@
+{
+  "name": "mcp-openrouter-vision",
+  "version": "1.0.0",
+  "description": "MCP server for image/video analysis using OpenRouter",
+  "type": "module",
+  "main": "src/index.js",
+  "bin": {
+    "mcp-openrouter-vision": "./src/index.js"
+  },
+  "scripts": {
+    "start": "node src/index.js"
+  },
+  "keywords": ["mcp", "vision", "openrouter", "image", "video"],
+  "author": "",
+  "license": "MIT",
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.0.4"
+  }
+}

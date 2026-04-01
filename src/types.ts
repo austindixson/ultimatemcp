@@ -22,6 +22,7 @@ export interface ToolRegistryEntry {
   backend: string;
   tool: Tool;
   enabled: boolean;
+  initialized?: boolean; // Track lazy initialization state
 }
 
 /**

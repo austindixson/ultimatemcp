@@ -17,14 +17,6 @@ export const DEFAULT_CONFIG: RouterConfig = {
   name: 'ultimatemcp',
   version: '1.0.0',
   backends: {
-    // Essential: Web Search
-    web_search: {
-      enabled: true,
-      type: 'stdio',
-      executable: 'npx',
-      args: ['-y', '@modelcontextprotocol/server-web-search'],
-    },
-
     // Essential: Filesystem
     filesystem: {
       enabled: true,

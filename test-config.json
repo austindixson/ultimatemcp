@@ -14,7 +14,7 @@
     }
   },
   "cache": {
-    "enabled": true,
+    "enabled": false,
     "ttl": 300
   }
 }

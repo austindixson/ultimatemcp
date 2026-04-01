@@ -1,0 +1,19 @@
+{
+  "name": "mcp-elevenlabs",
+  "version": "1.0.0",
+  "description": "MCP server for ElevenLabs text-to-speech and audio processing",
+  "type": "module",
+  "main": "src/index.js",
+  "bin": {
+    "mcp-elevenlabs": "./src/index.js"
+  },
+  "scripts": {
+    "start": "node src/index.js"
+  },
+  "keywords": ["mcp", "elevenlabs", "tts", "text-to-speech", "audio"],
+  "author": "",
+  "license": "MIT",
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.0.4"
+  }
+}

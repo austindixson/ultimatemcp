@@ -133,6 +133,8 @@ async function main() {
       if (!response.content || response.content.length === 0) {
         throw new Error('No response content');
       }
+      // Log response for debugging
+      console.error('  Response:', JSON.stringify(response.content[0]).substring(0, 100) + '...');
     });
     results.push(gitStatusResult);
     console.error(
@@ -152,6 +154,7 @@ async function main() {
       if (!response.content || response.content.length === 0) {
         throw new Error('No response content');
       }
+      console.error('  Response:', JSON.stringify(response.content[0]).substring(0, 100) + '...');
     });
     results.push(gitLogResult);
     console.error(
@@ -162,7 +165,7 @@ async function main() {
     console.error('Test 5: Call fs_list');
     const fsListResult = await measure('fs_list', async () => {
       const response = await client.callTool({
-        name: 'filesystem_fs_list',
+        name: 'filesystem_list',
         arguments: {
           path: process.cwd(),
         },
@@ -188,6 +191,7 @@ async function main() {
       if (!response.content || response.content.length === 0) {
         throw new Error('No response content');
       }
+      console.error('  Response:', JSON.stringify(response.content[0]).substring(0, 100) + '...');
     });
     results.push(cacheResult);
     console.error(
