@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "ultimatemcp": {
+      "command": "node",
+      "args": ["/Users/ghost/Desktop/ultimatemcp/dist/cli.js", "/Users/ghost/Desktop/ultimatemcp/test-config.json"]
+    }
+  }
+}

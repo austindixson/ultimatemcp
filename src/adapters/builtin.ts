@@ -3,14 +3,14 @@
  * These use native Node.js APIs and system binaries
  */
 
-import { exec } from 'child_process';
+import { execFile } from 'child_process';
 import { promisify } from 'util';
 import { promises as fs } from 'fs';
 import * as path from 'path';
 import { Tool } from '@modelcontextprotocol/sdk/types.js';
 import type { IBackendAdapter, HealthStatus } from '../types.js';
 
-const execAsync = promisify(exec);
+const execFileAsync = promisify(execFile);
 
 /**
  * Git adapter - uses system git binary
@@ -22,14 +22,14 @@ export class GitAdapter implements IBackendAdapter {
   async initialize(): Promise<void> {
     // Check if git is available
     try {
-      await execAsync('git --version');
+      await execFileAsync('git', ['--version']);
     } catch {
       throw new Error('Git is not installed or not in PATH');
     }
 
-    // Register built-in git tools
-    this.tools.set('git_status', {
-      name: 'git_status',
+    // Register built-in git tools (without namespace - router will add it)
+    this.tools.set('status', {
+      name: 'status',
       description: 'Get git repository status',
       inputSchema: {
         type: 'object',
@@ -42,8 +42,8 @@ export class GitAdapter implements IBackendAdapter {
       },
     });
 
-    this.tools.set('git_log', {
-      name: 'git_log',
+    this.tools.set('log', {
+      name: 'log',
       description: 'Get git commit history',
       inputSchema: {
         type: 'object',
@@ -61,8 +61,8 @@ export class GitAdapter implements IBackendAdapter {
       },
     });
 
-    this.tools.set('git_diff', {
-      name: 'git_diff',
+    this.tools.set('diff', {
+      name: 'diff',
       description: 'Get git diff',
       inputSchema: {
         type: 'object',
@@ -93,15 +93,18 @@ export class GitAdapter implements IBackendAdapter {
     const startTime = Date.now();
     const repoPath = args.path || process.cwd();
 
+    // Remove namespace prefix if present (e.g., "git_git_status" -> "git_status")
+    const baseToolName = toolName.replace(/^git_/, '');
+
     try {
       let result;
 
-      switch (toolName) {
-        case 'git_status':
+      switch (baseToolName) {
+        case 'status':
           result = await this.execGit(['status', '--porcelain'], repoPath);
           break;
 
-        case 'git_log':
+        case 'log':
           const maxCount = args.maxCount || 10;
           result = await this.execGit(
             ['log', '-n', String(maxCount), '--pretty=format:%H|%an|%ae|%ad|%s'],
@@ -109,9 +112,13 @@ export class GitAdapter implements IBackendAdapter {
           );
           break;
 
-        case 'git_diff':
+        case 'diff':
           const diffArgs = args.staged ? ['--cached'] : [];
-          if (args.file) diffArgs.push(args.file);
+          if (args.file) {
+            diffArgs.push('--', args.file);
+          } else {
+            diffArgs.push('--');
+          }
           result = await this.execGit(['diff', ...diffArgs], repoPath);
           break;
 
@@ -140,7 +147,7 @@ export class GitAdapter implements IBackendAdapter {
   async healthCheck(): Promise<HealthStatus> {
     try {
       const startTime = Date.now();
-      await execAsync('git --version');
+      await execFileAsync('git', ['--version']);
       return {
         backend: this.name,
         status: 'healthy',
@@ -162,7 +169,8 @@ export class GitAdapter implements IBackendAdapter {
   }
 
   private async execGit(args: string[], cwd: string): Promise<string> {
-    const { stdout } = await execAsync(`git ${args.join(' ')}`, { cwd });
+    // Use execFile to avoid shell interpretation of git format strings
+    const { stdout } = await execFileAsync('git', args, { cwd });
     return stdout.trim();
   }
 }
@@ -180,8 +188,9 @@ export class FilesystemAdapter implements IBackendAdapter {
   }
 
   async initialize(): Promise<void> {
-    this.tools.set('fs_read', {
-      name: 'fs_read',
+    // Register built-in filesystem tools (without namespace - router will add it)
+    this.tools.set('read', {
+      name: 'read',
       description: 'Read file contents',
       inputSchema: {
         type: 'object',
@@ -195,8 +204,8 @@ export class FilesystemAdapter implements IBackendAdapter {
       },
     });
 
-    this.tools.set('fs_write', {
-      name: 'fs_write',
+    this.tools.set('write', {
+      name: 'write',
       description: 'Write contents to file',
       inputSchema: {
         type: 'object',
@@ -214,8 +223,8 @@ export class FilesystemAdapter implements IBackendAdapter {
       },
     });
 
-    this.tools.set('fs_list', {
-      name: 'fs_list',
+    this.tools.set('list', {
+      name: 'list',
       description: 'List directory contents',
       inputSchema: {
         type: 'object',
@@ -238,6 +247,9 @@ export class FilesystemAdapter implements IBackendAdapter {
     const startTime = Date.now();
     const targetPath = path.resolve(args.path);
 
+    // Remove namespace prefix if present (e.g., "filesystem_fs_read" -> "fs_read")
+    const baseToolName = toolName.replace(/^filesystem_/, '');
+
     // Validate path is within allowed directories
     const isAllowed = this.allowedPaths.some((allowed) => {
       const resolvedAllowed = path.resolve(allowed);
@@ -251,17 +263,17 @@ export class FilesystemAdapter implements IBackendAdapter {
     try {
       let result;
 
-      switch (toolName) {
-        case 'fs_read':
+      switch (baseToolName) {
+        case 'read':
           result = await fs.readFile(targetPath, 'utf-8');
           break;
 
-        case 'fs_write':
+        case 'write':
           await fs.writeFile(targetPath, args.content, 'utf-8');
           result = { success: true, path: targetPath };
           break;
 
-        case 'fs_list':
+        case 'list':
           const entries = await fs.readdir(targetPath, { withFileTypes: true });
           result = entries.map((entry) => ({
             name: entry.name,
